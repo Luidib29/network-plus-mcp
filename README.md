@@ -1,4 +1,6 @@
-﻿# 🌐 Network+ Troubleshooter & Study MCP Server
+[![M8ven Score](https://m8ven.ai/badge/mcp/luidib29-network-plus-mcp-7ehgdt?v=45fcc94f8db6d32e153cdfe5c270631b)](https://m8ven.ai/mcp/luidib29-network-plus-mcp-7ehgdt?s=readme)
+
+# 🌐 Network+ Troubleshooter & Study MCP Server
 
 Un server **Model Context Protocol (MCP)** costruito in Python per combinare la **diagnostica di rete reale** con lo studio della certificazione **CompTIA Network+**.
 

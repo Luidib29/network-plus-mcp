@@ -4,6 +4,16 @@ import ipaddress
 import random
 import re
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+
+# Etichette di sicurezza: tutti gli strumenti leggono soltanto.
+# LETTURA_RETE = parla con la rete fuori dal PC; LETTURA_LOCALE = lavora solo sul PC.
+LETTURA_RETE = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+)
+LETTURA_LOCALE = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
 
 # Inizializza il Server MCP completo a 10 Tool per CompTIA Network+
 mcp = MCPServer("NetworkPlus-Troubleshooter")
@@ -34,7 +44,7 @@ def is_valid_target(target: str) -> bool:
     """Controlla che il target sia un IP o dominio valido (previene command injection)."""
     return bool(re.match(r"^[a-zA-Z0-9.-]+$", target))
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_RETE)
 def ping_host(target: str, count: int = 4) -> str:
     """[1/10 - Livello 3 OSI ICMP] Verifica connettività, latenza e perdita pacchetti verso un host."""
     if not is_valid_target(target):
@@ -46,7 +56,7 @@ def ping_host(target: str, count: int = 4) -> str:
     )
     return result.stdout
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_RETE)
 def dns_lookup(domain: str) -> str:
     """[2/10 - Livello 7 OSI DNS] Risolve un nome di dominio in IP tramite nslookup."""
     if not is_valid_target(domain):
@@ -57,7 +67,7 @@ def dns_lookup(domain: str) -> str:
     )
     return result.stdout
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def check_arp_table() -> str:
     """[3/10 - Livello 2/3 OSI ARP] Legge la cache ARP locale (arp -a) con associazioni IP-MAC."""
     result = subprocess.run(
@@ -66,7 +76,7 @@ def check_arp_table() -> str:
     )
     return result.stdout
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_RETE)
 def check_tcp_port(host: str, port: int) -> str:
     """[4/10 - Livello 4 OSI TCP] Verifica se una porta TCP specifica su un host è aperta (SYN-ACK)."""
     if not is_valid_target(host):
@@ -82,7 +92,7 @@ def check_tcp_port(host: str, port: int) -> str:
         else:
             return f"CHIUSA o FILTRATA: La porta TCP {port} su {host} non risponde o è bloccata."
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def subnet_calculator(cidr_ip: str) -> str:
     """[5/10 - Livello 3 OSI Subnetting] Calcola Network ID, Broadcast, Subnet Mask, Wildcard e Host utilizzabili."""
     try:
@@ -104,7 +114,7 @@ def subnet_calculator(cidr_ip: str) -> str:
     except ValueError as e:
         return f"Errore nel formato IP/CIDR (es. 192.168.1.0/24): {e}"
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def check_active_connections(state_filter: str = "ALL") -> str:
     """[6/10 - Livello 4/5 OSI Netstat] Mostra connessioni attive e porte in ascolto (ALL, LISTENING, ESTABLISHED)."""
     result = subprocess.run(
@@ -118,7 +128,7 @@ def check_active_connections(state_filter: str = "ALL") -> str:
         return "\n".join(filtered[:40]) if filtered else f"Nessuna connessione in stato {filtro}."
     return "\n".join(lines[:45])
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_RETE)
 def trace_route(target: str, max_hops: int = 15) -> str:
     """[7/10 - Livello 3 OSI Routing] Traccia tutti i router (hop) attraversati fino a una destinazione."""
     if not is_valid_target(target):
@@ -130,7 +140,7 @@ def trace_route(target: str, max_hops: int = 15) -> str:
     )
     return result.stdout
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def get_network_config() -> str:
     """[8/10 - Configurazione IP/DHCP/DNS] Mostra la configurazione completa delle interfacce di rete (ipconfig /all)."""
     result = subprocess.run(
@@ -139,7 +149,7 @@ def get_network_config() -> str:
     )
     return result.stdout
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def lookup_port_or_protocol(query: str) -> str:
     """
     [9/10 - Dizionario Porte TCP/UDP Network+] Cerca una porta (es. '53', '443', '3389') o un protocollo
@@ -165,7 +175,7 @@ def lookup_port_or_protocol(query: str) -> str:
         )
     return "\n\n".join(output)
 
-@mcp.tool()
+@mcp.tool(annotations=LETTURA_LOCALE)
 def quiz_network_ports() -> str:
     """
     [10/10 - Allenatore Esame Network+] Estrae un protocollo o una porta casuale dal database Network+

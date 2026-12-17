@@ -1,4 +1,4 @@
-﻿import subprocess
+import subprocess
 import socket
 import ipaddress
 import random
@@ -6,13 +6,23 @@ import re
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-# Etichette di sicurezza: tutti gli strumenti leggono soltanto.
-# LETTURA_RETE = parla con la rete fuori dal PC; LETTURA_LOCALE = lavora solo sul PC.
+# Etichette di sicurezza allineate al comportamento reale di ogni strumento.
+# LETTURA_RETE = parla con la rete fuori dal PC senza lanciare comandi;
+# LETTURA_LOCALE = lavora solo sul PC senza lanciare comandi;
+# COMANDI_RETE / COMANDI_LOCALE = lanciano un comando di sistema in sola lettura
+# (ping, nslookup, arp, netstat, tracert, ipconfig): non modificano nulla,
+# ma eseguono un programma, quindi readOnlyHint resta False.
 LETTURA_RETE = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
 )
 LETTURA_LOCALE = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+COMANDI_RETE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
+)
+COMANDI_LOCALE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
 )
 
 # Inizializza il Server MCP completo a 10 Tool per CompTIA Network+
@@ -44,7 +54,7 @@ def is_valid_target(target: str) -> bool:
     """Controlla che il target sia un IP o dominio valido (previene command injection)."""
     return bool(re.match(r"^[a-zA-Z0-9.-]+$", target))
 
-@mcp.tool(annotations=LETTURA_RETE)
+@mcp.tool(annotations=COMANDI_RETE)
 def ping_host(target: str, count: int = 4) -> str:
     """[1/10 - Livello 3 OSI ICMP] Verifica connettività, latenza e perdita pacchetti verso un host."""
     if not is_valid_target(target):
@@ -56,7 +66,7 @@ def ping_host(target: str, count: int = 4) -> str:
     )
     return result.stdout
 
-@mcp.tool(annotations=LETTURA_RETE)
+@mcp.tool(annotations=COMANDI_RETE)
 def dns_lookup(domain: str) -> str:
     """[2/10 - Livello 7 OSI DNS] Risolve un nome di dominio in IP tramite nslookup."""
     if not is_valid_target(domain):
@@ -67,7 +77,7 @@ def dns_lookup(domain: str) -> str:
     )
     return result.stdout
 
-@mcp.tool(annotations=LETTURA_LOCALE)
+@mcp.tool(annotations=COMANDI_LOCALE)
 def check_arp_table() -> str:
     """[3/10 - Livello 2/3 OSI ARP] Legge la cache ARP locale (arp -a) con associazioni IP-MAC."""
     result = subprocess.run(
@@ -114,7 +124,7 @@ def subnet_calculator(cidr_ip: str) -> str:
     except ValueError as e:
         return f"Errore nel formato IP/CIDR (es. 192.168.1.0/24): {e}"
 
-@mcp.tool(annotations=LETTURA_LOCALE)
+@mcp.tool(annotations=COMANDI_LOCALE)
 def check_active_connections(state_filter: str = "ALL") -> str:
     """[6/10 - Livello 4/5 OSI Netstat] Mostra connessioni attive e porte in ascolto (ALL, LISTENING, ESTABLISHED)."""
     result = subprocess.run(
@@ -128,7 +138,7 @@ def check_active_connections(state_filter: str = "ALL") -> str:
         return "\n".join(filtered[:40]) if filtered else f"Nessuna connessione in stato {filtro}."
     return "\n".join(lines[:45])
 
-@mcp.tool(annotations=LETTURA_RETE)
+@mcp.tool(annotations=COMANDI_RETE)
 def trace_route(target: str, max_hops: int = 15) -> str:
     """[7/10 - Livello 3 OSI Routing] Traccia tutti i router (hop) attraversati fino a una destinazione."""
     if not is_valid_target(target):
@@ -140,7 +150,7 @@ def trace_route(target: str, max_hops: int = 15) -> str:
     )
     return result.stdout
 
-@mcp.tool(annotations=LETTURA_LOCALE)
+@mcp.tool(annotations=COMANDI_LOCALE)
 def get_network_config() -> str:
     """[8/10 - Configurazione IP/DHCP/DNS] Mostra la configurazione completa delle interfacce di rete (ipconfig /all)."""
     result = subprocess.run(

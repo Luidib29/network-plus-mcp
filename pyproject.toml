@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "network-plus-mcp"
+version = "0.1.0"
+description = "Server MCP in Python con strumenti di diagnostica di rete e studio interattivo per CompTIA Network+."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Luigi Di Blasi" }]
+keywords = ["mcp", "network-plus", "networking", "diagnostics", "comptia"]
+dependencies = ["mcp>=2.0.0"]
+
+[project.urls]
+Homepage = "https://github.com/Luidib29/network-plus-mcp"
+M8ven = "https://m8ven.ai/mcp/luidib29/network-plus-mcp"
+NetworkLabItalia = "https://networklabitalia.networklabitalia.workers.dev"
+
+[project.scripts]
+network-plus-mcp = "server:main"
+
+[tool.setuptools]
+py-modules = ["server"]

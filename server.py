@@ -1,8 +1,10 @@
 import subprocess
 import socket
 import ipaddress
+import platform
 import random
 import re
+import shutil
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
@@ -54,37 +56,127 @@ def is_valid_target(target: str) -> bool:
     """Controlla che il target sia un IP o dominio valido (previene command injection)."""
     return bool(re.match(r"^[a-zA-Z0-9.-]+$", target))
 
+
+def _system_name(system: str | None = None) -> str:
+    return (system or platform.system() or "").lower()
+
+
+def _is_windows(system: str | None = None) -> bool:
+    return _system_name(system).startswith("win")
+
+
+def _is_macos(system: str | None = None) -> bool:
+    return _system_name(system) == "darwin"
+
+
+def _run_command(commands: list[list[str]], purpose: str, timeout: int = 20) -> str:
+    """Esegue il primo comando disponibile e restituisce sempre testo leggibile.
+
+    I comandi sono solo di lettura/diagnostica. Se lo strumento di sistema manca
+    (per esempio in una sandbox Linux minima), l'utente riceve un messaggio
+    chiaro in italiano invece di un'eccezione.
+    """
+    encoding = "cp850" if _is_windows() else "utf-8"
+    tried = []
+    for command in commands:
+        program = command[0]
+        tried.append(program)
+        if shutil.which(program) is None:
+            continue
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding=encoding,
+                errors="replace",
+                timeout=timeout,
+            )
+        except FileNotFoundError:
+            continue
+        except subprocess.TimeoutExpired:
+            return (
+                f"Il comando {program} ha superato il tempo massimo di {timeout} secondi "
+                f"durante: {purpose}. Riprova con una destinazione più vicina o con meno tentativi."
+            )
+        output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
+        if output:
+            return output
+        return f"Il comando {program} è terminato senza output (codice {result.returncode}) durante: {purpose}."
+
+    names = ", ".join(dict.fromkeys(tried))
+    return (
+        f"Comando non disponibile su questo sistema: non ho trovato {names}. "
+        f"Serve per: {purpose}. Installa lo strumento di rete del sistema operativo "
+        "oppure esegui il server su un sistema dove è presente."
+    )
+
+
+def _ping_commands(target: str, count: int, system: str | None = None) -> list[list[str]]:
+    if _is_windows(system):
+        return [["ping", "-n", str(count), target]]
+    return [["ping", "-c", str(count), target]]
+
+
+def _dns_commands(domain: str, system: str | None = None) -> list[list[str]]:
+    return [["nslookup", domain], ["dig", "+short", domain], ["host", domain]]
+
+
+def _arp_commands(system: str | None = None) -> list[list[str]]:
+    if _is_windows(system) or _is_macos(system):
+        return [["arp", "-a"]]
+    return [["arp", "-a"], ["ip", "neigh", "show"]]
+
+
+def _connections_commands(system: str | None = None) -> list[list[str]]:
+    if _is_windows(system):
+        return [["netstat", "-ano"]]
+    if _is_macos(system):
+        return [["netstat", "-an", "-p", "tcp"]]
+    return [["ss", "-tanp"], ["netstat", "-ano"], ["netstat", "-tulpn"]]
+
+
+def _trace_commands(target: str, max_hops: int, system: str | None = None) -> list[list[str]]:
+    if _is_windows(system):
+        return [["tracert", "-d", "-h", str(max_hops), "-w", "1000", target]]
+    return [["traceroute", "-n", "-m", str(max_hops), "-w", "1", target], ["tracepath", target]]
+
+
+def _network_config_commands(system: str | None = None) -> list[list[str]]:
+    if _is_windows(system):
+        return [["ipconfig", "/all"]]
+    if _is_macos(system):
+        return [["ifconfig", "-a"]]
+    return [["ip", "addr", "show"], ["ifconfig", "-a"]]
+
+
+def _state_matches(line: str, filtro: str) -> bool:
+    upper = line.upper()
+    if filtro == "LISTENING":
+        return "LISTENING" in upper or " LISTEN " in f" {upper} " or upper.rstrip().endswith("LISTEN")
+    if filtro == "ESTABLISHED":
+        return "ESTABLISHED" in upper or "ESTAB" in upper
+    return filtro in upper
+
 @mcp.tool(annotations=COMANDI_RETE)
 def ping_host(target: str, count: int = 4) -> str:
     """[1/10 - Livello 3 OSI ICMP] Verifica connettività, latenza e perdita pacchetti verso un host."""
     if not is_valid_target(target):
         return "Errore: formato target non valido."
     safe_count = max(1, min(count, 10))
-    result = subprocess.run(
-        ["ping", "-n", str(safe_count), target],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    return result.stdout
+    return _run_command(_ping_commands(target, safe_count), "verifica di raggiungibilità ICMP (ping)", timeout=30)
 
 @mcp.tool(annotations=COMANDI_RETE)
 def dns_lookup(domain: str) -> str:
     """[2/10 - Livello 7 OSI DNS] Risolve un nome di dominio in IP tramite nslookup."""
     if not is_valid_target(domain):
         return "Errore: nome di dominio non valido."
-    result = subprocess.run(
-        ["nslookup", domain],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    return result.stdout
+    return _run_command(_dns_commands(domain), "risoluzione DNS del nome di dominio", timeout=20)
 
 @mcp.tool(annotations=COMANDI_LOCALE)
 def check_arp_table() -> str:
-    """[3/10 - Livello 2/3 OSI ARP] Legge la cache ARP locale (arp -a) con associazioni IP-MAC."""
-    result = subprocess.run(
-        ["arp", "-a"],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    return result.stdout
+    """[3/10 - Livello 2/3 OSI ARP] Legge la cache ARP/neighbor locale con associazioni IP-MAC."""
+    return _run_command(_arp_commands(), "lettura della cache ARP/neighbor locale", timeout=20)
 
 @mcp.tool(annotations=LETTURA_RETE)
 def check_tcp_port(host: str, port: int) -> str:
@@ -127,14 +219,13 @@ def subnet_calculator(cidr_ip: str) -> str:
 @mcp.tool(annotations=COMANDI_LOCALE)
 def check_active_connections(state_filter: str = "ALL") -> str:
     """[6/10 - Livello 4/5 OSI Netstat] Mostra connessioni attive e porte in ascolto (ALL, LISTENING, ESTABLISHED)."""
-    result = subprocess.run(
-        ["netstat", "-ano"],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    lines = result.stdout.splitlines()
+    output = _run_command(_connections_commands(), "lettura delle connessioni di rete attive", timeout=20)
+    if output.startswith("Comando non disponibile") or output.startswith("Il comando "):
+        return output
+    lines = output.splitlines()
     filtro = state_filter.upper().strip()
     if filtro in ("LISTENING", "ESTABLISHED"):
-        filtered = [l for l in lines if filtro in l]
+        filtered = [l for l in lines if _state_matches(l, filtro)]
         return "\n".join(filtered[:40]) if filtered else f"Nessuna connessione in stato {filtro}."
     return "\n".join(lines[:45])
 
@@ -144,20 +235,12 @@ def trace_route(target: str, max_hops: int = 15) -> str:
     if not is_valid_target(target):
         return "Errore: destinazione non valida."
     safe_hops = max(1, min(max_hops, 30))
-    result = subprocess.run(
-        ["tracert", "-d", "-h", str(safe_hops), "-w", "1000", target],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    return result.stdout
+    return _run_command(_trace_commands(target, safe_hops), "tracciamento del percorso verso la destinazione", timeout=60)
 
 @mcp.tool(annotations=COMANDI_LOCALE)
 def get_network_config() -> str:
-    """[8/10 - Configurazione IP/DHCP/DNS] Mostra la configurazione completa delle interfacce di rete (ipconfig /all)."""
-    result = subprocess.run(
-        ["ipconfig", "/all"],
-        capture_output=True, text=True, encoding="cp850", errors="replace"
-    )
-    return result.stdout
+    """[8/10 - Configurazione IP/DHCP/DNS] Mostra la configurazione delle interfacce di rete del sistema."""
+    return _run_command(_network_config_commands(), "lettura della configurazione delle interfacce di rete", timeout=20)
 
 @mcp.tool(annotations=LETTURA_LOCALE)
 def lookup_port_or_protocol(query: str) -> str:
@@ -198,5 +281,10 @@ def quiz_network_ports() -> str:
         f"Sicuro: {'Sì' if item['secure'] else 'No'} | Funzione: {item['desc']}"
     )
 
-if __name__ == "__main__":
+def main() -> None:
+    """Entrypoint console: avvia il server MCP su stdio."""
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()
